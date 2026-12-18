@@ -1008,6 +1008,25 @@ select:disabled {
   background: var(--ok);
   transition: width 0.3s ease;
 }
+
+.turn-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.turn-actions button {
+  flex: 1 1 150px;
+}
+button.concede-btn {
+  background: #fff0f0;
+  border-color: #e6b4b4;
+  color: #a52828;
+}
+button.concede-btn:hover:not(:disabled) {
+  background: #ffe1e1;
+}
+
 </style>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#b8332a">
@@ -1210,6 +1229,11 @@ if ('serviceWorker' in navigator) {
         <input id="wordInput" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Nhập tiếng tiếp theo...">
       </div>
       <button id="btnSubmit" class="primary">Nối từ</button>
+    </div>
+
+    <div class="input-row turn-actions">
+      <button type="button" id="btnSkipTurn" class="warn-btn" disabled>⏭ Bỏ qua lượt</button>
+      <button type="button" id="btnConcede" class="concede-btn" disabled>🏳️ Nhận thua</button>
     </div>
 
     <div class="feedback" id="feedback"></div>
@@ -2219,6 +2243,67 @@ function togglePause(forceState) {
   }
 }
 
+// Bỏ qua lượt: chuyển quyền chơi sang người chơi/máy tiếp theo.
+function skipCurrentTurn(actor = null, isRemote = false) {
+  if (!state.started || state.gameOver || state.isPaused) return;
+  const skippingActor = actor || state.currentTurn;
+  if (skippingActor !== state.currentTurn) return;
+  if (!isRemote && !isHumanTurnNow()) return;
+
+  if (state.mode === "online" && !isRemote) {
+    sendOnline({ type: "skip_turn" });
+  }
+
+  clearAiTimeout();
+  clearFocusTimeout();
+  state.currentTurn = skippingActor === "p1" ? "p2" : "p1";
+  elWordInput.value = "";
+  elHintsBox.innerHTML = "";
+  setFeedback("Bạn đã bỏ qua lượt. Đến lượt tiếp theo!", "warn");
+  renderGame();
+  startTimer(false);
+
+  if (state.mode === "pve" && state.currentTurn === "p2") {
+    scheduleAiTurn();
+  } else {
+    focusPlayerInput();
+  }
+}
+
+// Nhận thua: kết thúc ván và xác định người thắng theo chế độ chơi.
+function concedeCurrentTurn(actor = null, isRemote = false) {
+  if (!state.started || state.gameOver || state.isPaused) return;
+  const concedingActor = actor || state.currentTurn;
+  if (concedingActor !== state.currentTurn) return;
+  if (!isRemote && !isHumanTurnNow()) return;
+
+  if (!isRemote && !window.confirm("Bạn chắc chắn muốn nhận thua ván đấu này?")) return;
+
+  if (state.mode === "online" && !isRemote) {
+    sendOnline({ type: "concede" });
+  }
+
+  const localPlayerWon = state.mode === "online"
+    ? isRemote
+    : concedingActor === "p2";
+  const loser = state.mode === "pve"
+    ? "Bạn"
+    : (state.mode === "pvp"
+      ? (concedingActor === "p1"
+        ? (playerProfile.p1Name || "Người chơi 1")
+        : (playerProfile.p2Name || "Người chơi 2"))
+      : (isRemote ? "Đối thủ" : "Bạn"));
+  const winner = state.mode === "pve"
+    ? "Máy AI"
+    : (state.mode === "pvp"
+      ? (concedingActor === "p1"
+        ? (playerProfile.p2Name || "Người chơi 2")
+        : (playerProfile.p1Name || "Người chơi 1"))
+      : (isRemote ? "Bạn" : "Đối thủ"));
+
+  endGame(localPlayerWon, `${loser} đã nhận thua. ${winner} giành chiến thắng!`);
+}
+
 function handleTimeout() {
   if (!state.started || state.gameOver || state.isPaused) return;
   if (state.mode === "online") {
@@ -2518,6 +2603,8 @@ function renderGame() {
   elWordInput.disabled = !canType;
   elBtnSubmit.disabled = !canType;
   document.getElementById("btnHint").disabled = !canType || state.hintsLeft <= 0;
+  document.getElementById("btnSkipTurn").disabled = !canType;
+  document.getElementById("btnConcede").disabled = !canType;
   elBtnPauseResume.disabled = !state.started || state.gameOver || state.mode === "online";
   refreshStartOverlay();
   updateChatUI();
@@ -3064,6 +3151,14 @@ function setupConnectionHandlers(c) {
         if (!state.started || state.gameOver || state.currentTurn !== remoteActor) return;
         submitWord(cleanText(data.word, 40), remoteActor, true, Number(data.gained));
         break;
+      case "skip_turn":
+        if (!state.started || state.gameOver || state.currentTurn !== remoteActor) return;
+        skipCurrentTurn(remoteActor, true);
+        break;
+      case "concede":
+        if (!state.started || state.gameOver || state.currentTurn !== remoteActor) return;
+        concedeCurrentTurn(remoteActor, true);
+        break;
       case "timeout":
         if (!state.started || state.gameOver || state.currentTurn !== remoteActor) return;
         endGame(true, "Đối thủ đã hết thời gian suy nghĩ! Bạn thắng!");
@@ -3498,6 +3593,8 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+document.getElementById("btnSkipTurn").onclick = () => skipCurrentTurn();
+document.getElementById("btnConcede").onclick = () => concedeCurrentTurn();
 document.getElementById("btnHint").onclick = useHint;
 elBtnPauseResume.onclick = () => togglePause();
 document.getElementById("btnOverlayResume").onclick = () => togglePause(false);
